@@ -1,4 +1,4 @@
-# Fluxo para Interoperabilidade de Formato de Dados Geoespaciais de Alta Densidade: Conversão de Camadas de Alta Densidade em Bancos de Dados para Vector Tile Packages (VTPK)
+# Pipeline Automatizado para Publicação de Serviços WebGIS: Integração de Bancos Espaciais e Vector Tile Packages (VTPK) de Alta Densidade
 
 Pipeline automatizado e desacoplado em código aberto para extração, generalização e compilação de camadas geográficas complexas (ex.: declividade vetorizada oriunda de raster com centenas de milhares de polígonos) diretamente de projetos cartográficos (.aprx) e bancos espaciais PostGIS para pacotes **Vector Tile Package (VTPK - Compact Cache V2 da Esri)** e **MBTiles (MVT)**.
 
@@ -285,4 +285,4 @@ Zoom  |  Tiles A/B  |   Tam. A   |   Tam. B   |  Feições A/B  |  Vértices A/B
 
 ## 📜 Licença
 
-Este projeto é disponibilizado sob a licença **MIT**.
+Este projeto é disponibilizado sob a licença **MIT**
