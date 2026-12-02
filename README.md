@@ -127,7 +127,7 @@ java -Xmx10g -jar planetiler.jar config.yml \
   --force
 
 # 4. Converte o MBTiles em VTPK (Compact Cache V2 da Esri) com cor #CCD0FC
-python3 vtpk_direto.py
+python3 MBTiles_to_VTPK.py resultado.mbtiles ./output/resultado.vtpk
 ```
 
 ---
@@ -153,23 +153,7 @@ python3 DB_to_GPKG.py ./PostGIS_to_VTPK_Model_AP_Decli/PostGIS_to_VTPK_Model_AP_
 
 ---
 
-### 2. Otimização Geométrica e Normalização Espacial
-
-Camadas de declividade oriundas de raster carregam estruturas topológicas pesadas que inviabilizam a geração direta de tiles em compiladores multithread. Antes do fatiamento, o dado é normalizado via GDAL/OGR em C++ nativo:
-
-* **Remoção da Terceira Dimensão (`-dim XY`):** Elimina a coordenada $Z$ (desnecessária para a renderização plana em WebGIS), enxugando o payload dos tiles em cerca de 33%.
-* **Desmontagem de Coleções (`-explodecollections`):** Divide feições gigantes do tipo `MultiPolygon` (que continham dezenas de milhares de anéis isolados) em registros `Polygon` individuais. Isso impede que uma única geometria monopolize núcleos da CPU e esgote a memória *heap* da JVM.
-* **Projeção Padrão:** Projeta os dados na grade métrica global Web Mercator (`EPSG:3857`).
-
-#### Execução:
-```bash
-ogr2ogr -f GPKG /tmp/ap_decli_explodido.gpkg ./output/ap_decli.gpkg ap_decli \
-  -dim XY -explodecollections -lco SPATIAL_INDEX=NO -progress
-```
-
----
-
-### 3. Compilação Multiescala de Vector Tiles (`Planetiler`)
+### 2. Compilação Multiescala de Vector Tiles (`Planetiler`)
 
 A geração do arquivo `resultado.mbtiles` utiliza o compilador **Planetiler** operando com I/O mapeado em memória (*Memory Mapped I/O - MMap*). 
 
@@ -205,7 +189,7 @@ java -Xmx10g -jar planetiler.jar config.yml \
 
 ---
 
-### 4. Fatiamento e Empacotamento Esri (`vtpk_direto.py`)
+### 3. Fatiamento e Empacotamento Esri (`vtpk_direto.py`)
 
 O script [`vtpk_direto.py`](./vtpk_direto.py) converte o formato aberto MBTiles no pacote proprietário **VTPK (Esri Compact Cache V2)** sem depender de software desktop comercial:
 
@@ -219,7 +203,7 @@ O script [`vtpk_direto.py`](./vtpk_direto.py) converte o formato aberto MBTiles 
 
 #### Execução:
 ```bash
-python3 vtpk_direto.py
+python3 MBTiles_to_VTPK.py resultado.mbtiles ./output/resultado.vtpk
 ```
 *Saída gerada: `./output/resultado_oficial.vtpk` (tempo médio: ~20 a 30 segundos).*
 
