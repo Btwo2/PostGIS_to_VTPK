@@ -85,8 +85,8 @@ wget https://github.com/onthegomap/planetiler/releases/download/v0.9.3/planetile
 │   └── modelo_poligono.vtpk       # Template base contendo a casca oficial Esri Compact Cache V2
 ├── config.yml                     # Esquema de compilação multiescala do Planetiler
 ├── DB_to_GPKG.py                  # Extrator de projetos .aprx e gerador de GeoPackage via PostGIS
-├── vtpk_direto.py                 # Fatiador binário de MBTiles para bundles Esri
-├── comparar_vtpks.py              # Ferramenta de auditoria métrica e distância de Hausdorff
+├── MBTiles_to_VTPK.py                 # Fatiador binário de MBTiles para bundles Esri
+├── compara_VTPKs.py              # Ferramenta de auditoria métrica e distância de Hausdorff
 ├── .env                           # Credenciais de acesso ao PostgreSQL / PostGIS
 └── README.md
 ```
@@ -189,9 +189,9 @@ java -Xmx10g -jar planetiler.jar config.yml \
 
 ---
 
-### 3. Fatiamento e Empacotamento Esri (`vtpk_direto.py`)
+### 3. Fatiamento e Empacotamento Esri (`MBTiles_to_VTPK.py`)
 
-O script [`vtpk_direto.py`](./vtpk_direto.py) converte o formato aberto MBTiles no pacote proprietário **VTPK (Esri Compact Cache V2)** sem depender de software desktop comercial:
+O script [`MBTiles_to_VTPK.py`](./MBTiles_to_VTPK.py) converte o formato aberto MBTiles no pacote proprietário **VTPK (Esri Compact Cache V2)** sem depender de software desktop comercial:
 
 1. **Conversão de Coordenadas de Tile:** Converte a ordenação do eixo $Y$ de TMS (padrão do MBTiles) para XYZ (padrão Esri):
    $$Y_{\text{XYZ}} = (2^Z - 1) - Y_{\text{TMS}}$$
@@ -217,7 +217,7 @@ $$d_H(A, B) = \max \left( \sup_{a \in A} \inf_{b \in B} d(a,b), \, \sup_{b \in B
 
 ### Execução do Script de Comparação:
 ```bash
-python3 comparar_vtpks.py ./output/referencia_desktop.vtpk ./output/resultado_oficial.vtpk
+python3 compara_VTPKs.py ./output/referencia_desktop.vtpk ./output/resultado_oficial.vtpk
 ```
 
 ### Resultados da Comparação Nível por Nível (~739.000 Polígonos):
