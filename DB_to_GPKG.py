@@ -231,6 +231,44 @@ def gerar_geopackage():
     
             print(f" Geopackage gerado com sucesso em: {caminho_gpkg}")
 
+            # =================================================================
+            # GERA O CONFIG.YML PARA O PLANETILER AUTOMATICAMENTE
+            # =================================================================
+            tipo_geom_raw = set(gdf.geometry.geom_type.dropna())
+            if any("Point" in t for t in tipo_geom_raw):
+                geom_tipo_yaml = "point"
+            elif any("Line" in t for t in tipo_geom_raw):
+                geom_tipo_yaml = "line"
+            else:
+                geom_tipo_yaml = "polygon"
+
+            caminho_gpkg_abs = os.path.abspath(caminho_gpkg)
+
+            conteudo_yaml = f"""schema_name: "{nome_valido_esri}"
+
+sources:
+  gpkg_src:
+    type: geopackage
+    local_path: "{caminho_gpkg_abs}"
+
+layers:
+  - id: "{nome_valido_esri}"
+    features:
+      - source: gpkg_src
+        geometry: {geom_tipo_yaml}
+        min_zoom: 3
+        max_zoom: 14
+        tolerance: 0.05
+        tolerance_at_max_zoom: 0.0
+        min_size: 0.5
+        min_size_at_max_zoom: 0.0
+"""
+            # Grava na raiz como config.yml
+            with open("config.yml", "w", encoding="utf-8") as f:
+                f.write(conteudo_yaml)
+
+            print(f"  [OK] Arquivo 'config.yml' gerado automaticamente para o Planetiler!")
+
         except Exception as e:
             print(f"  [ERRO] Falha ao processar camada: {e}")
             continue

@@ -71,7 +71,8 @@ pip install mapbox-vector-tile shapely geopandas psycopg2-binary sqlalchemy pyth
 
 ### Download do Compilador Planetiler:
 ```bash
-wget https://github.com/onthegomap/planetiler/releases/latest/download/planetiler.jar -O planetiler.jar
+# Baixa a versão estável compatível com Java 21
+wget https://github.com/onthegomap/planetiler/releases/download/v0.9.3/planetiler.jar -O planetiler.jar
 ```
 
 ---
@@ -110,11 +111,7 @@ Para rodar todo o pipeline sequencialmente no terminal, execute:
 # 1. Extrai a hierarquia do APRX e puxa os dados do PostGIS para GPKG
 python3 DB_to_GPKG.py ./PostGIS_to_VTPK_Model_AP_Decli/PostGIS_to_VTPK_Model_AP_Decli.aprx -m "Map"
 
-# 2. Desmonta MultiPolygons pesados em polígonos simples (Explode Collections)
-ogr2ogr -f GPKG /tmp/ap_decli_explodido.gpkg ./output/ap_decli.gpkg ap_decli \
-  -dim XY -explodecollections -lco SPATIAL_INDEX=NO -progress
-
-# 3. Compila o MBTiles multiescala em alta performance com Planetiler
+# 2. Compila o MBTiles multiescala em alta performance com Planetiler
 mkdir -p /tmp/planetiler_tmp
 java -Xmx10g -jar planetiler.jar config.yml \
   --output=resultado.mbtiles \
@@ -186,26 +183,6 @@ Para contornar os espinhos (*spikes*) do Douglas-Peucker em polígonos estreitos
 | `simplify_tolerance_at_max_zoom` | `0.0` | **Tolerância Zero no Zoom 14:** Mantém 100% dos vértices e curvas originais. |
 | `min_feature_size` | `0.5` | Descarta fragmentos microscópicos (< 0.5 px) sem interromper a continuidade da mancha. |
 | `process_threads` | `8` | Garante equilíbrio com ~1,25 GB de RAM exclusiva por thread (evitando `OutOfMemoryError`). |
-
-#### Configuração do Esquema (`config.yml`):
-```yaml
-schema_name: "ap_decli"
-
-sources:
-  gpkg_src:
-    type: geopackage
-    local_path: /tmp/ap_decli_explodido.gpkg
-
-layers:
-  - id: ap_decli
-    features:
-      - source: gpkg_src
-        geometry: polygon
-        min_zoom: 3
-        max_zoom: 14
-        tolerance: 0.05
-        min_size: 0.5
-```
 
 #### Execução da Compilação:
 ```bash

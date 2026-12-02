@@ -1,0 +1,18 @@
+schema_name: "siageo_2026_unico_siageoadmin_ap_decli"
+
+sources:
+  gpkg_src:
+    type: geopackage
+    local_path: "/mnt/c/Users/Bruno/OneDrive/Desktop/github/PostGIS_to_VTPK/output/siageo_2026_unico_siageoadmin_ap_decli.gpkg"
+
+layers:
+  - id: "siageo_2026_unico_siageoadmin_ap_decli"
+    features:
+      - source: gpkg_src
+        geometry: polygon
+        min_zoom: 3
+        max_zoom: 14
+        tolerance: 0.05
+        tolerance_at_max_zoom: 0.0
+        min_size: 0.5
+        min_size_at_max_zoom: 0.0

@@ -1,0 +1,17 @@
+# Dados espaciais e executáveis
+*.gpkg
+*.gpkg-wal
+*.gpkg-shm
+*.jar
+
+# Pacotes de tiles gerados (muito pesados para o GitHub)
+*.mbtiles
+*.vtpk
+
+# Variáveis de ambiente e senhas (NUNCA suba suas senhas do banco)
+.env
+
+# Diretório de saída e temporários
+output/
+__pycache__/
+*.py[cod]
