@@ -204,32 +204,32 @@ def gerar_geopackage():
             if gdf.crs is None:
                 gdf.set_crs(epsg=4674, inplace=True)
         
-                gdf = gdf.to_crs(epsg=3857)
-        
-                gdf = gdf[gdf.geometry.notnull() & ~gdf.geometry.is_empty]
-        
-                if gdf.geometry.has_z.any():
-                    print("  [AJUSTE] Convertendo geometrias 3D para 2D...")
-                    gdf.geometry = shapely.force_2d(gdf.geometry)
-        
-                colunas_remover = [c for c in gdf.columns if c.lower() in [
-                    "objectid", "fid", "globalid", "shape_length", "shape_area", "gdb_geomattr_data"
-                ]]
-                if colunas_remover:
-                    gdf = gdf.drop(columns=colunas_remover)  
-        
-                # Exporta para GeoPackage temporário limpo
-                caminho_gpkg = OUTPUT_DIR / f"{nome_valido_esri}.gpkg"
-                if os.path.exists(caminho_gpkg):
-                    try:
-                        os.remove(caminho_gpkg)
-                    except Exception:
-                        pass
-        
-                print("  Exportando para GeoPackage...")
-                gdf.to_file(caminho_gpkg, layer=nome_valido_esri, driver="GPKG")
-        
-                print(f" Geopackage gerado com sucesso em: {caminho_gpkg}")
+            gdf = gdf.to_crs(epsg=3857)
+    
+            gdf = gdf[gdf.geometry.notnull() & ~gdf.geometry.is_empty]
+    
+            if gdf.geometry.has_z.any():
+                print("  [AJUSTE] Convertendo geometrias 3D para 2D...")
+                gdf.geometry = shapely.force_2d(gdf.geometry)
+    
+            colunas_remover = [c for c in gdf.columns if c.lower() in [
+                "objectid", "fid", "globalid", "shape_length", "shape_area", "gdb_geomattr_data"
+            ]]
+            if colunas_remover:
+                gdf = gdf.drop(columns=colunas_remover)  
+    
+            # Exporta para GeoPackage temporário limpo
+            caminho_gpkg = os.path.join(OUTPUT_DIR, f"{nome_valido_esri}.gpkg")
+            if os.path.exists(caminho_gpkg):
+                try:
+                    os.remove(caminho_gpkg)
+                except Exception:
+                    pass
+    
+            print("  Exportando para GeoPackage...")
+            gdf.to_file(caminho_gpkg, layer=nome_valido_esri, driver="GPKG")
+    
+            print(f" Geopackage gerado com sucesso em: {caminho_gpkg}")
 
         except Exception as e:
             print(f"  [ERRO] Falha ao processar camada: {e}")

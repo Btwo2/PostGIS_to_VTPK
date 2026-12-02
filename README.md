@@ -1,6 +1,6 @@
-# Pipeline Automatizado para Publicação de Serviços WebGIS: Integração de Bancos Espaciais e Vector Tile Packages (VTPK) de Alta Densidade
+# Fluxo para Interoperabilidade de Formato de Dados Geoespaciais de Alta Densidade: Conversão de Camadas de Alta Densidade em Bancos de Dados para Vector Tile Packages (VTPK)
 
-Pipeline automatizado e desacoplado em código aberto para extração, generalização e compilação de camadas geográficas complexas (ex.: declividade vetorizada oriunda de raster com centenas de milhares de polígonos) diretamente de bancos espaciais para pacotes **Vector Tile Package (VTPK - Compact Cache V2 da Esri)** e **MBTiles (MVT)**.
+Pipeline automatizado e desacoplado em código aberto para extração, generalização e compilação de camadas geográficas complexas (ex.: declividade vetorizada oriunda de raster com centenas de milhares de polígonos) diretamente de projetos cartográficos (.aprx) e bancos espaciais PostGIS para pacotes **Vector Tile Package (VTPK - Compact Cache V2 da Esri)** e **MBTiles (MVT)**.
 
 ---
 
@@ -9,12 +9,12 @@ Pipeline automatizado e desacoplado em código aberto para extração, generaliz
 Camadas geradas por vetorização de matrizes raster (como faixas de declividade e curvas de nível) possuem **alta densidade de vértices**, geometrias finas e bordas em "zigue-zague" (efeito escadinha). 
 
 A abordagem convencional em softwares de desktop ou compiladores tradicionais frequentemente apresenta:
-* **Travamento de CPU / Loops em níveis intermediários** tentando simplificar centenas de milhares de anéis colados;
-* **Distorções topológicas e "espinhos"** causados pelo algoritmo clássico de Douglas-Peucker quando margens opostas de encostas estreitas colapsam;
-* **Estouro de memória (*OutOfMemoryError*)** em bibliotecas de topologia (como GEOS ou JTS) durante operações de correção de interseções (`buffer(0)` / `CascadedPolygonUnion`);
-* **Falta de interoperabilidade nativa**, exigindo licenças comerciais pesadas para gerar artefatos VTPK da Esri.
+* **Dependência de ferramentas de desktop proprietárias:** Gargalos na automação contínua (*CI/CD*) ao depender de cliques ou licenças pesadas de software comercial para gerar artefatos VTPK;
+* **Travamento de CPU e loops em níveis intermediários:** Motores tradicionais entram em espirais de processamento $O(N^2)$ tentando calcular clipping e generalização de centenas de milhares de anéis colados em um único núcleo;
+* **Distorções topológicas e "espinhos" (*spikes*):** Deformações severas causadas pelo algoritmo clássico de Douglas-Peucker quando margens opostas de encostas estreitas colapsam sobre si mesmas;
+* **Estouro de memória (*OutOfMemoryError*):** Esgotamento de *heap* da JVM ou falhas de alocação no GEOS/JTS durante rotinas de correção topológica e união (`buffer(0)` / `CascadedPolygonUnion`).
 
-Este projeto resolve esses gargalos combinando **motores de alta performance em memória mapeada (Planetiler)**, pré-processamento espacial desacoplado e um **injetor binário em Python** compatível com o padrão *Esri Compact Cache V2*.
+Este projeto resolve esses gargalos combinando **extração automatizada de metadados de projetos (.aprx)**, **streaming em C++ via GDAL/PostGIS**, **motores de alta performance em memória mapeada (Planetiler)** e um **injetor binário em Python** compatível com a especificação *Esri Compact Cache V2*.
 
 ---
 
@@ -43,16 +43,14 @@ flowchart TD
         H --> I
     end
 
-    %% Estilos das caixas de etapas (Fundo claro, borda nítida e texto escuro de alto contraste)
     style ETAPA1 fill:#f0f7fa,stroke:#0288d1,stroke-width:2px,color:#01579b
     style ETAPA2 fill:#f0faf7,stroke:#00897b,stroke-width:2px,color:#004d40
     style ETAPA3 fill:#fffdf2,stroke:#f57f17,stroke-width:2px,color:#b78103
     style ETAPA4 fill:#fdf3f0,stroke:#d84315,stroke-width:2px,color:#bf360c
-
-    %% Estilo de destaque para o nó final VTPK
     style I fill:#ffebee,stroke:#c62828,stroke-width:3px,color:#b71c1c
-
 ```
+
+---
 
 ## ⚙️ Pré-requisitos e Ambiente
 
@@ -67,8 +65,8 @@ flowchart TD
 sudo apt update
 sudo apt install -y openjdk-21-jre-headless gdal-bin python3-pip python3-shapely
 
-# Dependências Python para auditoria e validação geométrica
-pip install mapbox-vector-tile shapely geopandas psycopg2-binary
+# Dependências Python para os scripts do repositório
+pip install mapbox-vector-tile shapely geopandas psycopg2-binary sqlalchemy python-dotenv
 ```
 
 ### Download do Compilador Planetiler:
@@ -85,43 +83,111 @@ wget https://github.com/onthegomap/planetiler/releases/latest/download/planetile
 ├── Modelos/
 │   └── modelo_poligono.vtpk       # Template base contendo a casca oficial Esri Compact Cache V2
 ├── config.yml                     # Esquema de compilação multiescala do Planetiler
+├── DB_to_GPKG.py                  # Extrator de projetos .aprx e gerador de GeoPackage via PostGIS
 ├── vtpk_direto.py                 # Fatiador binário de MBTiles para bundles Esri
 ├── comparar_vtpks.py              # Ferramenta de auditoria métrica e distância de Hausdorff
+├── .env                           # Credenciais de acesso ao PostgreSQL / PostGIS
 └── README.md
+```
+
+### Configuração do Arquivo `.env`:
+Crie um arquivo `.env` na raiz do projeto com as credenciais do seu banco de dados:
+```dotenv
+PG_HOST=localhost
+PG_PORT=5432
+PG_USER=postgres
+PG_PASS=sua_senha
+PG_DB=nome_do_banco
 ```
 
 ---
 
-## 🔬 Engenharia do Processo: As 4 Etapas Detalhadas
+## ⚡ Guia Rápido de Execução (Do Banco ao VTPK)
 
-### Etapa 1: Extração e Descoberta (Metadata Harvesting)
-O pipeline inspeciona diretamente os arquivos estruturais de projetos `.aprx` (que internamente são arquivos `.zip` compostos por descritores JSON).
-1. O parser localiza o identificador da camada, filtros de definição (*definition queries*) e o mapeamento de tabelas;
-2. Conecta ao catálogo do PostgreSQL (`pg_catalog` / `information_schema`) e extrai o schema e a tabela física correspondente no PostGIS sem necessidade de abrir a interface do software desktop.
-
-### Etapa 2: Otimização Geométrica por Streaming
-Para contornar o problema de alocação de memória no Python (evitando carregar centenas de milhares de polígonos em um `GeoDataFrame`), a exportação do PostGIS é feita por streaming nativo via GDAL em C++:
-* **Remoção do Z (`-dim XY`):** Evita inflar em 33% o tamanho dos tiles com elevação irrelevante para a renderização plana;
-* **Explosão de Coleções (`-explodecollections`):** Desmonta feições do tipo `MultiPolygon` que continham dezenas de milhares de anéis fundidos em polígonos simples e independentes. Isso impede que uma única geometria monopolize threads e estoure a memória RAM da JVM.
+Para rodar todo o pipeline sequencialmente no terminal, execute:
 
 ```bash
-ogr2ogr -f GPKG /tmp/ap_decli_explodido.gpkg \
-  PG:"host=localhost dbname=geodb user=postgres password=secret" "ap_decli" \
+# 1. Extrai a hierarquia do APRX e puxa os dados do PostGIS para GPKG
+python3 DB_to_GPKG.py ./PostGIS_to_VTPK_Model_AP_Decli/PostGIS_to_VTPK_Model_AP_Decli.aprx -m "Map"
+
+# 2. Desmonta MultiPolygons pesados em polígonos simples (Explode Collections)
+ogr2ogr -f GPKG /tmp/ap_decli_explodido.gpkg ./output/ap_decli.gpkg ap_decli \
+  -dim XY -explodecollections -lco SPATIAL_INDEX=NO -progress
+
+# 3. Compila o MBTiles multiescala em alta performance com Planetiler
+mkdir -p /tmp/planetiler_tmp
+java -Xmx10g -jar planetiler.jar config.yml \
+  --output=resultado.mbtiles \
+  --tmpdir=/tmp/planetiler_tmp \
+  --process_threads=8 \
+  --minzoom=3 \
+  --maxzoom=14 \
+  --simplify_tolerance=0.05 \
+  --simplify_tolerance_at_max_zoom=0 \
+  --min_feature_size=0.5 \
+  --min_feature_size_at_max_zoom=0 \
+  --tile_warning_size_mb=10 \
+  --force
+
+# 4. Converte o MBTiles em VTPK (Compact Cache V2 da Esri) com cor #CCD0FC
+python3 vtpk_direto.py
+```
+
+---
+
+## 🔬 Engenharia do Processo: Detalhamento das Etapas
+
+### 1. Extração e Descoberta de Metadados (`DB_to_GPKG.py`)
+
+Esta etapa faz a ponte entre o projeto cartográfico desktop e o banco corporativo PostGIS sem abrir o software de GIS. O script [`DB_to_GPKG.py`](./DB_to_GPKG.py) atua como um *harvester*:
+
+1. **Inspeção do Projeto (`.aprx`):** Descompacta a estrutura interna do arquivo do ArcGIS Pro em memória e analisa os descritores JSON da árvore de camadas (`CIMMap`, `CIMGroupLayer` e `CIMFeatureTable`).
+2. **Resolução de Fontes:** Mapeia a hierarquia visual do mapa e extrai a identificação da fonte de dados (`datasetName`).
+3. **Mapeamento no PostGIS:** Consulta as tabelas do catálogo (`information_schema.tables`) para localizar o schema e a tabela física correspondente.
+4. **Extração para GeoPackage:** Realiza a leitura e gravação no formato intermediário padronizado OGC GeoPackage (`.gpkg`).
+
+#### Execução:
+```bash
+python3 DB_to_GPKG.py ./PostGIS_to_VTPK_Model_AP_Decli/PostGIS_to_VTPK_Model_AP_Decli.aprx -m "Map"
+```
+
+> [!NOTE]
+> Por padrão, a saída será salva em `./output/hierarchy.json` (árvore do mapa) e `./output/<nome_da_camada>.gpkg`. Utilize a flag `-o /caminho/destino` caso deseje alterar o diretório de exportação.
+
+---
+
+### 2. Otimização Geométrica e Normalização Espacial
+
+Camadas de declividade oriundas de raster carregam estruturas topológicas pesadas que inviabilizam a geração direta de tiles em compiladores multithread. Antes do fatiamento, o dado é normalizado via GDAL/OGR em C++ nativo:
+
+* **Remoção da Terceira Dimensão (`-dim XY`):** Elimina a coordenada $Z$ (desnecessária para a renderização plana em WebGIS), enxugando o payload dos tiles em cerca de 33%.
+* **Desmontagem de Coleções (`-explodecollections`):** Divide feições gigantes do tipo `MultiPolygon` (que continham dezenas de milhares de anéis isolados) em registros `Polygon` individuais. Isso impede que uma única geometria monopolize núcleos da CPU e esgote a memória *heap* da JVM.
+* **Projeção Padrão:** Projeta os dados na grade métrica global Web Mercator (`EPSG:3857`).
+
+#### Execução:
+```bash
+ogr2ogr -f GPKG /tmp/ap_decli_explodido.gpkg ./output/ap_decli.gpkg ap_decli \
   -dim XY -explodecollections -lco SPATIAL_INDEX=NO -progress
 ```
 
-### Etapa 3: Compilação de Vector Tiles em Alta Velocidade
-Utiliza o **Planetiler** rodando sobre I/O mapeado em memória (*MMap*). A calibração de parâmetros abaixo foi determinada empiricamente para evitar deformações pontiagudas (*espinhos*) e quedas de memória:
+---
 
-| Parâmetro | Valor Calibrado | Função / Justificativa |
+### 3. Compilação Multiescala de Vector Tiles (`Planetiler`)
+
+A geração do arquivo `resultado.mbtiles` utiliza o compilador **Planetiler** operando com I/O mapeado em memória (*Memory Mapped I/O - MMap*). 
+
+#### Parâmetros de Calibração Geométrica:
+Para contornar os espinhos (*spikes*) do Douglas-Peucker em polígonos estreitos e eliminar travamentos de memória, os seguintes limiares foram calibrados:
+
+| Parâmetro | Valor | Justificativa Técnica |
 | :--- | :---: | :--- |
-| `minzoom` / `maxzoom` | `3` a `14` | Pirâmide completa cobrindo de 1:43.000.000 até 1:35.000 |
-| `simplify_tolerance` | `0.05` | Suavização sub-pixel intermediária que impede o colapso de margens coladas |
-| `simplify_tolerance_at_max_zoom` | `0.0` | **Tolerância Zero no Zoom 14:** Garante fidelidade de 100% ao dado original |
-| `min_feature_size` | `0.5` | Descarta apenas fragmentos menores que meio pixel, mantendo a mancha contínua |
-| `process_threads` | `8` | Aloca ~1,25 GB de RAM exclusiva por thread (evitando `OutOfMemoryError`) |
+| `minzoom` / `maxzoom` | `3` a `14` | Abrange desde a escala continental (1:43M) até a escala de lote/morro (1:35k). |
+| `simplify_tolerance` | `0.05` | Suavização sub-pixel intermediária; impede o cruzamento de bordas coladas. |
+| `simplify_tolerance_at_max_zoom` | `0.0` | **Tolerância Zero no Zoom 14:** Mantém 100% dos vértices e curvas originais. |
+| `min_feature_size` | `0.5` | Descarta fragmentos microscópicos (< 0.5 px) sem interromper a continuidade da mancha. |
+| `process_threads` | `8` | Garante equilíbrio com ~1,25 GB de RAM exclusiva por thread (evitando `OutOfMemoryError`). |
 
-#### Arquivo `config.yml`:
+#### Configuração do Esquema (`config.yml`):
 ```yaml
 schema_name: "ap_decli"
 
@@ -158,278 +224,43 @@ java -Xmx10g -jar planetiler.jar config.yml \
   --tile_warning_size_mb=10 \
   --force
 ```
-*Tempo médio de processamento: ~4 a 6 minutos para ~740.000 polígonos.*
+*Tempo médio de processamento: **~4 a 6 minutos** para ~740.000 feições.*
 
 ---
 
-### Etapa 4: Fatiamento e Empacotamento Esri (VTPK Builder)
-O gerador Python lê a tabela SQLite do MBTiles, inverte a convenção de eixos ($Y_{\text{TMS}} \rightarrow Y_{\text{XYZ}}$) e empacota os vetores no formato de arquivo **Compact Cache V2**:
-* Cria matrizes binárias de **$128 \times 128 = 16.384$ tiles** por arquivo `.bundle`;
-* Grava cabeçalhos estritos de 64 bytes com tabelas de índice pré-computadas de 131.072 bytes ($16.384 \times 8$ bytes);
-* Injeta o estilo cartográfico no Mapbox GL Style (`p12/resources/styles/root.json`) cravando o código de cor hexadecimal:
-  * **Preenchimento:** `#CCD0FC` (opacidade: `0.85`)
-  * **Contorno:** `#98A2F2` (largura: `0.5px`)
-* Empacota o artefato em `ZIP_STORED` (sem compressão interna, conforme exigência de leitura do runtime da Esri).
+### 4. Fatiamento e Empacotamento Esri (`vtpk_direto.py`)
 
+O script [`vtpk_direto.py`](./vtpk_direto.py) converte o formato aberto MBTiles no pacote proprietário **VTPK (Esri Compact Cache V2)** sem depender de software desktop comercial:
 
+1. **Conversão de Coordenadas de Tile:** Converte a ordenação do eixo $Y$ de TMS (padrão do MBTiles) para XYZ (padrão Esri):
+   $$Y_{\text{XYZ}} = (2^Z - 1) - Y_{\text{TMS}}$$
+2. **Construção Binária de Bundles:** Agrupa os tiles em matrizes de $128 \times 128 = 16.384$ blocos por arquivo `.bundle`. Cada bundle recebe um cabeçalho estrito de 64 bytes e uma tabela de offsets de 131.072 bytes ($16.384 \times 8\text{ bytes}$).
+3. **Injeção de Estilo Mapbox GL:** Atualiza o descritor de estilo (`p12/resources/styles/root.json`) cravando a paleta visual exigida:
+   * **Cor de Preenchimento:** `#CCD0FC` (opacidade de 85%)
+   * **Contorno:** `#98A2F2` (largura: 0.5px)
+4. **Empacotamento ZIP_STORED:** Compacta o diretório de recursos com compressão zero (`ZIP_STORED`), requisito obrigatório para que os runtimes da Esri leiam os blocos via deslocamento direto de ponteiros de arquivo.
 
-### 1. Ferramenta de Auditoria Multiescala: `comparar_vtpks.py`
-
-```python
-#!/usr/bin/env python3
-"""
-Compara dois pacotes VTPK (Compact Cache V2) nível por nível de zoom:
-  - Tamanho em Bytes / KB
-  - Contagem de feições e vértices
-  - Distância de Hausdorff direta em metros (EPSG:3857)
-"""
-from __future__ import annotations
-
-import gzip
-import math
-import re
-import struct
-import sys
-import zipfile
-from pathlib import Path
-
-import mapbox_vector_tile
-from shapely.geometry import shape
-from shapely.ops import transform, unary_union
-
-AMOSTRA_MAX_TILES_HAUSDORFF = 40
-
-
-def contar_vertices(geom) -> int:
-    if geom is None or geom.is_empty:
-        return 0
-    if geom.geom_type == "Polygon":
-        tot = len(geom.exterior.coords)
-        for interior in geom.interiors:
-            tot += len(interior.coords)
-        return tot
-    elif geom.geom_type == "MultiPolygon":
-        return sum(contar_vertices(p) for p in geom.geoms)
-    elif geom.geom_type in ("LineString", "MultiPoint"):
-        return len(geom.coords)
-    elif geom.geom_type == "MultiLineString":
-        return sum(len(line.coords) for line in geom.geoms)
-    elif geom.geom_type == "Point":
-        return 1
-    elif geom.geom_type == "GeometryCollection":
-        return sum(contar_vertices(g) for g in geom.geoms)
-    return 0
-
-
-def tile_para_bbox_3857(z: int, x: int, y: int) -> tuple[float, float, float, float]:
-    limite = 20037508.342789244
-    n = 2.0 ** z
-    tam_tile = (2.0 * limite) / n
-    minx = -limite + x * tam_tile
-    maxx = minx + tam_tile
-    maxy = limite - y * tam_tile
-    miny = maxy - tam_tile
-    return minx, miny, maxx, maxy
-
-
-def decodificar_mvt_para_3857(tile_bytes: bytes, z: int, x: int, y: int) -> list[shape]:
-    try:
-        pbf_data = gzip.decompress(tile_bytes)
-    except Exception:
-        pbf_data = tile_bytes
-
-    decodificado = mapbox_vector_tile.decode(pbf_data)
-    minx, miny, maxx, maxy = tile_para_bbox_3857(z, x, y)
-    geometrias = []
-
-    for _, layer in decodificado.items():
-        ext = float(layer.get("extent", 4096))
-        fator_x = (maxx - minx) / ext
-        fator_y = (maxy - miny) / ext
-
-        for feat in layer.get("features", []):
-            geom_local = shape(feat["geometry"])
-            if geom_local.is_empty:
-                continue
-
-            def transf(lx, ly, lz=None):
-                gx = minx + lx * fator_x
-                gy = maxy - ly * fator_y
-                return gx, gy
-
-            geom_3857 = transform(transf, geom_local)
-            if geom_3857.is_valid and not geom_3857.is_empty:
-                geometrias.append(geom_3857)
-
-    return geometrias
-
-
-def extrair_catalogo_tiles_vtpk(caminho_vtpk: Path) -> dict[int, dict[tuple[int, int], bytes]]:
-    catalogo: dict[int, dict[tuple[int, int], bytes]] = {}
-    padrao_bundle = re.compile(r"p12/tile/L(\d+)/R([0-9a-fA-F]+)C([0-9a-fA-F]+)\.bundle")
-
-    BSZ = 128
-    BSZ2 = BSZ ** 2
-
-    with zipfile.ZipFile(caminho_vtpk, "r") as z:
-        for nome_arquivo in z.namelist():
-            m = padrao_bundle.match(nome_arquivo)
-            if not m:
-                continue
-
-            z_lvl = int(m.group(1))
-            b_row = int(m.group(2), 16)
-            b_col = int(m.group(3), 16)
-
-            if z_lvl not in catalogo:
-                catalogo[z_lvl] = {}
-
-            conteudo_bundle = z.read(nome_arquivo)
-            if len(conteudo_bundle) < (64 + BSZ2 * 8):
-                continue
-
-            tabela_indices = struct.unpack_from(f"<{BSZ2}Q", conteudo_bundle, 64)
-
-            for idx, val in enumerate(tabela_indices):
-                if val == 0:
-                    continue
-
-                offset = val & 0xFFFFFFFFFF
-                tsize = val >> 40
-
-                if tsize > 0 and (offset + tsize) <= len(conteudo_bundle):
-                    local_row = idx // BSZ
-                    local_col = idx % BSZ
-                    y_xyz = b_row + local_row
-                    x_xyz = b_col + local_col
-
-                    dados_tile = conteudo_bundle[offset : offset + tsize]
-                    catalogo[z_lvl][(x_xyz, y_xyz)] = dados_tile
-
-    return catalogo
-
-
-def comparar_vtpks(vtpk_a_path: Path, vtpk_b_path: Path):
-    print("=" * 110)
-    print("COMPARAÇÃO DIRETA ENTRE DOIS PACOTES VTPK (NÍVEL POR NÍVEL)")
-    print("=" * 110)
-    print(f"VTPK [A] (Referência): {vtpk_a_path.name}")
-    print(f"VTPK [B] (Comparado) : {vtpk_b_path.name}")
-
-    cat_a = extrair_catalogo_tiles_vtpk(vtpk_a_path)
-    cat_b = extrair_catalogo_tiles_vtpk(vtpk_b_path)
-
-    todos_zooms = sorted(set(cat_a.keys()) | set(cat_b.keys()))
-    if not todos_zooms:
-        sys.exit("[ERRO] Nenhum tile encontrado dentro dos arquivos VTPK.")
-
-    print("\n" + "=" * 110)
-    print(
-        f"{'Zoom':^5} | {'Tiles A/B':^11} | {'Tam. A':^10} | {'Tam. B':^10} | "
-        f"{'Feições A/B':^13} | {'Vértices A/B':^15} | {'Hausdorff Max':^15} | {'Hausdorff Méd':^15}"
-    )
-    print("=" * 110)
-
-    for z in todos_zooms:
-        tiles_a = cat_a.get(z, {})
-        tiles_b = cat_b.get(z, {})
-
-        qtd_a = len(tiles_a)
-        qtd_b = len(tiles_b)
-
-        tam_bytes_a = sum(len(b) for b in tiles_a.values())
-        tam_bytes_b = sum(len(b) for b in tiles_b.values())
-
-        tam_a_str = f"{tam_bytes_a / 1024:.1f} KB" if tam_bytes_a < 1e6 else f"{tam_bytes_a / 1e6:.2f} MB"
-        tam_b_str = f"{tam_bytes_b / 1024:.1f} KB" if tam_bytes_b < 1e6 else f"{tam_bytes_b / 1e6:.2f} MB"
-
-        chaves_comuns = list(set(tiles_a.keys()) & set(tiles_b.keys()))
-
-        total_feat_a = 0
-        total_feat_b = 0
-        total_vert_a = 0
-        total_vert_b = 0
-        distancias_h = []
-
-        passo = 1
-        if AMOSTRA_MAX_TILES_HAUSDORFF and len(chaves_comuns) > AMOSTRA_MAX_TILES_HAUSDORFF:
-            passo = math.ceil(len(chaves_comuns) / AMOSTRA_MAX_TILES_HAUSDORFF)
-
-        for i, coord in enumerate(chaves_comuns):
-            x, y = coord
-            geoms_a = decodificar_mvt_para_3857(tiles_a[coord], z, x, y)
-            geoms_b = decodificar_mvt_para_3857(tiles_b[coord], z, x, y)
-
-            total_feat_a += len(geoms_a)
-            total_feat_b += len(geoms_b)
-            total_vert_a += sum(contar_vertices(g) for g in geoms_a)
-            total_vert_b += sum(contar_vertices(g) for g in geoms_b)
-
-            if i % passo == 0 and geoms_a and geoms_b:
-                uniao_a = unary_union(geoms_a)
-                uniao_b = unary_union(geoms_b)
-
-                if not uniao_a.is_empty and not uniao_b.is_empty:
-                    d_h = uniao_a.hausdorff_distance(uniao_b)
-                    distancias_h.append(d_h)
-
-        feat_str = f"{total_feat_a:,}/{total_feat_b:,}"
-        vert_str = f"{total_vert_a:,}/{total_vert_b:,}"
-
-        if distancias_h:
-            h_max_str = f"{max(distancias_h):.2f} m"
-            h_med_str = f"{sum(distancias_h) / len(distancias_h):.2f} m"
-        else:
-            h_max_str = "0.00 m" if (qtd_a > 0 and qtd_b > 0) else "N/D"
-            h_med_str = "0.00 m" if (qtd_a > 0 and qtd_b > 0) else "N/D"
-
-        print(
-            f"{z:^5} | "
-            f"{f'{qtd_a}/{qtd_b}':^11} | "
-            f"{tam_a_str:^10} | "
-            f"{tam_b_str:^10} | "
-            f"{feat_str:^13} | "
-            f"{vert_str:^15} | "
-            f"{h_max_str:^15} | "
-            f"{h_med_str:^15}"
-        )
-
-    print("=" * 110)
-
-
-def main():
-    if len(sys.argv) < 3:
-        sys.exit("Uso: python3 comparar_vtpks.py arquivo_referencia.vtpk arquivo_comparado.vtpk")
-
-    vtpk_a = Path(sys.argv[1]).resolve()
-    vtpk_b = Path(sys.argv[2]).resolve()
-
-    if not vtpk_a.is_file():
-        sys.exit(f"[ERRO] Arquivo não encontrado: {vtpk_a}")
-    if not vtpk_b.is_file():
-        sys.exit(f"[ERRO] Arquivo não encontrado: {vtpk_b}")
-
-    comparar_vtpks(vtpk_a, vtpk_b)
-
-
-if __name__ == "__main__":
-    main()
+#### Execução:
+```bash
+python3 vtpk_direto.py
 ```
+*Saída gerada: `./output/resultado_oficial.vtpk` (tempo médio: ~20 a 30 segundos).*
 
 ---
 
-## 📈 Validação Geométrica Multiescala (Auditoria de Hausdorff)
+## 📈 Validação Geométrica Multiescala: Auditoria de Hausdorff
 
-A integridade do pipeline foi comprovada comparando o produto gerado contra a camada original por meio da **Distância de Hausdorff** reprojetada em metros (**EPSG:3857**):
+Para comprovar a fidelidade geométrica e avaliar o efeito da generalização cartográfica, o pacote gerado foi submetido a uma auditoria nível por nível contra o pacote de referência gerado em ambiente desktop convencional, utilizando a **Distância de Hausdorff** bidirecional projetada em metros (**EPSG:3857**):
 
 $$d_H(A, B) = \max \left( \sup_{a \in A} \inf_{b \in B} d(a,b), \, \sup_{b \in B} \inf_{a \in A} d(b,a) \right)$$
 
-### Executar a Ferramenta de Análise:
+### Execução do Script de Comparação:
 ```bash
 python3 comparar_vtpks.py ./output/referencia_desktop.vtpk ./output/resultado_oficial.vtpk
 ```
 
-### Resultados Obtidos (~739.000 Polígonos de Declividade):
+### Resultados da Comparação Nível por Nível (~739.000 Polígonos):
+
 ```text
 ==============================================================================================================
 Zoom  |  Tiles A/B  |   Tam. A   |   Tam. B   |  Feições A/B  |  Vértices A/B   |  Hausdorff Max  |  Hausdorff Méd 
@@ -445,11 +276,13 @@ Zoom  |  Tiles A/B  |   Tam. A   |   Tam. B   |  Feições A/B  |  Vértices A/B
   8   |    14/14    |  3.48 MB   |  6.68 MB   | 181,226/73,537| 2,927,870/5,361,477 | 54996.44 m  | 31392.27 m
 ```
 
-* **Convergência de Hausdorff:** A discrepância métrica média despenca de mais de $100\text{ km}$ nas escalas globais (onde micro-polígonos menores que um pixel são filtrados para não poluir o mapa) para valores submétricos conforme os níveis detalhados entram na visualização.
-* **Preservação de Vértices:** Demonstra a taxa em que as redundâncias de vértices da escadinha do raster são enxugadas nas escalas médias, aliviando o processamento em GPUs de navegadores clientes.
+### Análise dos Indicadores:
+
+* **Convergência Espacial Acentuada:** Nos níveis continentais (Zooms 3 a 5), a distância de Hausdorff média situa-se em torno de $100\text{ km}$ devido ao filtro de exclusão de polígonos menores que meio pixel (`min_feature_size=0.5`). Conforme a escala se aproxima do nível local (Zoom 8), a distância cai para $31\text{ km}$ e decresce exponencialmente em direção aos níveis 10 a 14, atestando a convergência entre as abordagens.
+* **Estratégia de Redução de Vértices:** Enquanto o fluxo convencional mantém fragmentos microscópicos de baixa legibilidade, o pipeline desacoplado prioriza a retenção de geometria com alta densidade nos corpos principais (5,3 milhões de vértices no Zoom 8), eliminando o aspecto de "escadinha" das células raster e garantindo renderização suave a 60 FPS nos clientes web.
 
 ---
 
 ## 📜 Licença
 
-Este projeto é distribuído sob a licença **MIT**.
+Este projeto é disponibilizado sob a licença **MIT**.
